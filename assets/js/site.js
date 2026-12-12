@@ -64,4 +64,19 @@ jQuery(function ($) {
   });
   $lightbox.on('click', function (e) { if (e.target !== $lightbox.find('img')[0]) { closeLightbox(); } });
   $(document).on('keydown', function (e) { if (e.key === 'Escape') { closeLightbox(); } });
+  /* Contact form: compose a WhatsApp message (no server needed) */
+  $('.wa-form').on('submit', function (e) {
+    e.preventDefault();
+    var $f = $(this), num = ($f.attr('data-wa') || '').replace(/\D/g, ''), $note = $f.find('.wa-form__note');
+    if (!num) {
+      $note.text('WhatsApp number is not configured yet. Please use the call button instead.').prop('hidden', false);
+      return;
+    }
+    var area = $.trim($f.find('[name=area]').val()), msg = $.trim($f.find('[name=message]').val());
+    var text = 'Hello ' + $f.attr('data-business') + ', my name is ' + $.trim($f.find('[name=name]').val()) +
+      '. I would like to enquire about ' + $f.find('[name=service]').val() + ' in ' + $f.attr('data-city') +
+      (area ? ' (' + area + ')' : '') + '.' + (msg ? ' ' + msg : '');
+    $note.prop('hidden', true);
+    window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(text), '_blank', 'noopener');
+  });
 });

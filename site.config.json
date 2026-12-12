@@ -4,9 +4,9 @@
   "business_name": "[BUSINESS NAME]",
   "domain": "[https://your-domain.com]",
 
-  "city": "[CITY]",
-  "state": "[STATE]",
-  "geo_region": "[IN-XX]",
+  "city": "Bangalore",
+  "state": "Karnataka",
+  "geo_region": "IN-KA",
   "service_locations": [],
 
   "phone": "[+91 XXXXX XXXXX]",

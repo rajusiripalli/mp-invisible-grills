@@ -4,7 +4,7 @@
 Usage:  python3 build.py
 
 Outputs (all static files, no runtime dependency):
-  index.html, sitemap.xml, robots.txt, assets/css/brand.css
+  index.html + dedicated pages, sitemap.xml, robots.txt, assets/css/brand.css
 
 Uses only the Python standard library. After building it audits the output
 (missing local files, broken #anchors, leftover references to the reference
@@ -19,6 +19,9 @@ import re
 import struct
 import sys
 from urllib.parse import quote
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pages_data as PD  # noqa: E402
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 e = html.escape
@@ -242,38 +245,6 @@ GROUPS = [
     ("sp", "Sports Nets"), ("ch", "Cloth Hangers"),
 ]
 
-# Navigation: (label, service id). Several labels deliberately share a card
-# (e.g. every pigeon-net variation points to the pigeon card).
-NAV = [
-    ("Invisible Grills", [
-        ("Balcony Invisible Grills", "ig-balcony"), ("Window Invisible Grills", "ig-window"),
-        ("Staircase Invisible Grills", "ig-staircase"), ("Stainless Steel Invisible Grills", "ig-steel"),
-        ("Child Safety Invisible Grills", "ig-child"), ("Pet Safety Invisible Grills", "ig-pet"),
-        ("Invisible Grill Installation", "ig-install"), ("Invisible Grill Dealers", "ig-dealers"),
-    ]),
-    ("Safety Nets", [
-        ("Balcony Safety Nets", "sn-balcony"), ("Children Safety Nets", "sn-children"), ("Pet Safety Nets", "sn-pets"),
-        ("Grill Balcony Safety Nets", "sn-grill-balcony"), ("Terrace Safety Nets", "sn-open"),
-        ("Building Safety Nets", "sn-building"), ("Construction Safety Nets", "sn-construction"),
-        ("Industrial Safety Nets", "sn-industrial"), ("Duct Area Safety Nets", "sn-duct"),
-        ("Open Area Safety Nets", "sn-open"), ("Staircase Safety Nets", "sn-staircase"),
-        ("Glass Safety Nets", "sn-glass"), ("Swimming Pool Safety Nets", "sn-pool"),
-        ("Monkey Safety Nets", "sn-monkey"), ("Mosquito Nets", "sn-mosquito"),
-    ]),
-    ("Bird Nets", [
-        ("Pigeon Safety Nets", "bn-pigeon"), ("Pigeon Net Installation", "bn-pigeon"),
-        ("Balcony Pigeon Nets", "bn-pigeon"), ("Anti-Bird Nets", "bn-pigeon"), ("Bird Spikes", "bn-spikes"),
-    ]),
-    ("Sports Nets", [
-        ("Cricket Practice Nets", "sp-practice"), ("Box Cricket Nets", "sp-box"), ("Terrace Cricket Nets", "sp-terrace"),
-        ("Football Ball Stop Nets", "sp-ballstop"), ("Sports Ball Stop Nets", "sp-ballstop"),
-        ("Sports Nets Installation", "sp-ballstop"),
-    ]),
-    ("Cloth Hangers", [
-        ("Balcony Cloth Hangers", "ch-balcony"), ("Pulley Cloth Hangers", "ch-pulley"), ("Ceiling Cloth Hangers", "ch-ceiling"),
-    ]),
-]
-
 # Hero slides: (title, CSS class that selects the background in style.css, service id)
 HERO = [
     ("Invisible Grills for Balconies in {c}", "item-two3", "ig-balcony"),
@@ -305,257 +276,558 @@ QUICK = [
 ]
 
 
+
 # --------------------------------------------------------------------------
-# Builders
+# Dedicated pages
 # --------------------------------------------------------------------------
-def build(c):
-    n, city, state, places = e(c["name"]), e(c["city"]), e(c["state"]), e(c["places"])
-    fmt = lambda s: s.format(c=city, pl=places)  # service copy contains pre-escaped entities
-    tel_href = f"tel:{c['tel']}" if c["tel"] else "#contact"
-    wa_base = f"https://wa.me/{c['wa']}" if c["wa"] else "#contact"
+NAV_GROUP_ORDER = ["ig", "sn", "bn", "sp", "ch"]
+CARD_PAGE = {p["card"]: p for p in PD.PAGES if p.get("card")}
+STATIC_PAGES = {"about": "about.html", "gallery": "gallery.html", "faq": "faq.html", "contact": "contact.html"}
 
-    def wa(msg):
-        return f"{wa_base}?text={quote(msg)}" if c["wa"] else "#contact"
 
-    wa_general = wa(f"Hello {c['name']}, I would like to enquire about invisible grills, safety nets, pigeon nets, "
-                    f"cricket nets or cloth hangers in {c['city']}. Could you share details and sample photos?")
+def slugify(t):
+    return re.sub(r"[^a-z0-9]+", "-", t.lower()).strip("-") or "page"
 
-    def wa_service(title):
-        plain = html.unescape(title)
-        return wa(f"Hello {c['name']}, I would like to know more about {plain} in {c['city']}. Please share details and sample photos.")
 
-    def anchor(sid):
-        return f"#svc-{sid}"
+def first_sentence(t):
+    m = re.match(r"(.+?[.!?])(\s|$)", t)
+    return m.group(1) if m else t
 
-    # ---- logo ----
-    if c["logo"]:
-        logo_header = img(c["logo"], f"{c['name']} logo", lazy=False)
-        logo_footer = img(c["logo"], f"{c['name']} logo", extra=' style="border-radius:10px;"')
-    else:
-        wordmark = f'<span class="text-logo">{n}<small>Invisible Grills &amp; Safety Nets</small></span>'
-        logo_header = logo_footer = wordmark
 
-    # ---- head meta + schema ----
-    title = f"Invisible Grills & Safety Nets in {c['city']} | {c['name']}"
-    desc = (f"{c['name']} installs balcony invisible grills, child and pet safety nets, pigeon nets, sports nets and "
-            f"cloth hangers in {c['places']}." + (f" Call {c['phone_display']}." if c["tel"] else ""))
-    url = c["domain"] + "/" if c["domain"] else ""
-    og_img = f"{c['domain']}/{c['og_image']}" if (c["domain"] and c["og_image"]) else ""
-    m = ['<meta name="robots" content="index, follow, max-image-preview:large">',
-         f'<title>{e(title, quote=False)}</title>',
-         f'<meta name="description" content="{e(desc)}">',
-         f'<meta name="author" content="{n}">']
-    if c["geo_region"]:
-        m.append(f'<meta name="geo.region" content="{e(c["geo_region"])}">')
-    if not is_ph(c["city"]):
-        place = c["city"] + (", " + c["state"] if not is_ph(c["state"]) else "")
-        m.append(f'<meta name="geo.placename" content="{e(place)}">')
-    if c["lat"] is not None:
-        m.append(f'<meta name="geo.position" content="{c["lat"]};{c["lng"]}">')
-        m.append(f'<meta name="ICBM" content="{c["lat"]}, {c["lng"]}">')
-    if c["primary"]:
-        m.append(f'<meta name="theme-color" content="{c["primary"]}">')
-    if c["favicon"]:
-        m.append(f'<link rel="icon" href="{e(c["favicon"])}">')
-        m.append(f'<link rel="apple-touch-icon" href="{e(c["favicon"])}">')
-    if url:
-        m.append(f'<link rel="canonical" href="{e(url)}">')
-    m += ['<meta property="og:type" content="website">',
-          f'<meta property="og:title" content="{e(title)}">',
-          f'<meta property="og:description" content="{e(desc)}">',
-          f'<meta property="og:site_name" content="{n}">',
-          '<meta property="og:locale" content="en_IN">']
-    if url:
-        m.append(f'<meta property="og:url" content="{e(url)}">')
-    if og_img:
-        m.append(f'<meta property="og:image" content="{e(og_img)}">')
-    m += ['<meta name="twitter:card" content="summary_large_image">',
-          f'<meta name="twitter:title" content="{e(title)}">',
-          f'<meta name="twitter:description" content="{e(desc)}">']
-    if og_img:
-        m.append(f'<meta name="twitter:image" content="{e(og_img)}">')
+def clamp(t, n=158):
+    if len(t) <= n:
+        return t
+    cut = t[:n].rsplit(" ", 1)[0].rstrip(",;:- ")
+    return cut + "..."
 
-    schema = {"@context": "https://schema.org", "@type": "HomeAndConstructionBusiness", "name": c["name"]}
-    if url:
-        schema["url"] = url
-        schema["@id"] = url + "#business"
-    if og_img:
-        schema["image"] = og_img
-    if c["tel"]:
-        schema["telephone"] = c["tel"]
-    if c["email"]:
-        schema["email"] = c["email"]
-    addr = {"@type": "PostalAddress", "addressCountry": "IN"}
-    if not is_ph(c["city"]):
-        addr["addressLocality"] = c["city"]
-    if c["state"] and not is_ph(c["state"]):
-        addr["addressRegion"] = c["state"]
-    if c["street"]:
-        addr["streetAddress"] = c["street"]
-    if c["postal"]:
-        addr["postalCode"] = c["postal"]
-    schema["address"] = addr
-    if c["lat"] is not None:
-        schema["geo"] = {"@type": "GeoCoordinates", "latitude": c["lat"], "longitude": c["lng"]}
-    served = ([c["city"]] if not is_ph(c["city"]) else []) + c["locations"]
-    if served:
-        schema["areaServed"] = [{"@type": "City", "name": x} for x in served]
-    schema["description"] = desc
-    schema["hasOfferCatalog"] = {
-        "@type": "OfferCatalog", "name": "Invisible grills, safety nets and related services",
-        "itemListElement": [{"@type": "Offer", "itemOffered": {"@type": "Service", "name": html.unescape(s["title"])}} for s in SERVICES],
-    }
-    if c["social"]:
-        schema["sameAs"] = list(c["social"].values())
-    m.append('<script type="application/ld+json">\n' + json.dumps(schema, indent=2, ensure_ascii=False).replace("</", "<\\/") + "\n</script>")
-    head_meta = "\n".join(m)
 
-    # ---- ticker ----
-    names = [html.unescape(x["title"]) for x in SERVICES]
-    ticker = e(", ".join(names)) + e(f" | Installation services in {c['places']}.")
+class Site:
+    """Shared pieces (header, nav, footer, contact links) used by every page."""
 
-    # ---- navigation ----
-    nav = []
-    nav.append('<li class="nav-item"><a href="index.html" class="nav-link">Home <i class="bx bx-caret-down" aria-hidden="true"></i></a>'
-               '<ul class="dropdown-menu"><li><a href="#about">About Us</a></li><li><a href="#gallery">Gallery</a></li>'
-               '<li><a href="#why-us">Why Choose Us</a></li></ul></li>')
-    for label, items in NAV:
-        lis = "".join(f'<li><a href="{anchor(sid)}">{e(t)}</a></li>' for t, sid in items)
-        nav.append(f'<li class="nav-item"><a href="#services" class="nav-link">{e(label)} <i class="bx bx-caret-down" aria-hidden="true"></i></a>'
-                   f'<ul class="dropdown-menu">{lis}</ul></li>')
-    nav.append('<li class="nav-item"><a href="#contact" class="nav-link">Contact</a></li>')
-    nav_html = "\n".join("            " + x for x in nav)
+    def __init__(self, c):
+        self.c = c
+        self.n = e(c["name"])
+        self.city, self.state, self.places = e(c["city"]), e(c["state"]), e(c["places"])
+        self.cslug = slugify(c["city"])
+        self.tel_href = f"tel:{c['tel']}" if c["tel"] else "#contact"
+        self.wa_base = f"https://wa.me/{c['wa']}" if c["wa"] else "#contact"
+        self.wa_general = self.wa(f"Hello {c['name']}, I would like to enquire about invisible grills, safety nets, pigeon nets, "
+                                  f"cricket nets or cloth hangers in {c['city']}. Could you share details and sample photos?")
+        self.url = c["domain"] + "/" if c["domain"] else ""
+        self.og_img = f"{c['domain']}/{c['og_image']}" if (c["domain"] and c["og_image"]) else ""
+        self.files = {}  # slug -> filename
+        for p in PD.PAGES:
+            self.files[p["slug"]] = f"{p['slug']}-{self.cslug}.html"
+        self.files.update(STATIC_PAGES)
+        self.template = open(os.path.join(ROOT, "src", "page.template.html"), encoding="utf-8").read()
+        self.home_main = open(os.path.join(ROOT, "src", "home.main.html"), encoding="utf-8").read()
 
-    # ---- hero ----
-    slides = []
-    for i, (t, klass, sid) in enumerate(HERO):
-        tag = "h1" if i == 0 else "h2"
-        slides.append(
-            f'    <div class="main-slides-item {klass}">\n      <div class="container">\n        <div class="main-slides-content">\n'
-            f'          <{tag} class="slide-title">{fmt(t)}</{tag}>\n          <div class="slides-btn">\n'
-            f'            <a href="{tel_href}" class="btn-call"><i class="bx bx-phone-call" aria-hidden="true"></i> Contact Us</a>\n'
-            f'          </div>\n        </div>\n      </div>\n    </div>')
-    hero_html = "\n".join(slides)
+    # ---- helpers ----
+    def wa(self, msg):
+        return f"{self.wa_base}?text={quote(msg)}" if self.c["wa"] else "#contact"
 
-    # ---- quick grid ----
-    quick = []
-    for label, path, sid in QUICK:
-        quick.append(
-            '    <div class="rg-card-box">\n      <div class="rg-card-img">\n'
-            f'        <a class="rg-card-link" href="{anchor(sid)}">{img(path, html.unescape(label) + " in " + c["city"])}</a>\n'
-            f'        <div class="rg-wa-icon"><a href="{tel_href}" aria-label="Call about {e(html.unescape(label))}"><i class="flaticon-phone-call" aria-hidden="true"></i></a></div>\n'
-            f'      </div>\n      <div class="rg-card-body"><a class="rg-card-link" href="{anchor(sid)}"><h3>{label}</h3></a></div>\n    </div>')
-    quick_html = "\n".join(quick)
+    def wa_service(self, title):
+        return self.wa(f"Hello {self.c['name']}, I would like to know more about {html.unescape(title)} in {self.c['city']}. "
+                       "Please share details and sample photos.")
 
-    # ---- service groups ----
-    groups = []
-    for gid, gname in GROUPS:
-        cards = []
-        for s in [x for x in SERVICES if x["group"] == gid]:
-            alt = f"{html.unescape(s['title'])} in {c['city']}"
-            cards.append(
-                f'      <div class="col-lg-4 col-md-6" id="svc-{s["id"]}">\n        <article class="single-blog">\n'
-                f'          <div class="blog-image">{img(s["img"], alt)}\n'
-                f'            <div class="tag"><a href="{tel_href}" aria-label="Call about {e(html.unescape(s["title"]))}"><i class="flaticon-phone-call" aria-hidden="true"></i></a></div>\n          </div>\n'
-                f'          <div class="blog-content">\n            <h4>{s["title"]}</h4>\n            <p>{fmt(s["desc"])}</p>\n'
-                f'            <div class="blog-btn">\n'
-                f'              <a href="{wa_service(s["title"])}" target="_blank" rel="noopener" class="btn-wa"><i class="bx bxl-whatsapp" aria-hidden="true"></i> Enquire</a>\n'
-                f'              <a href="{tel_href}" class="btn-call"><i class="bx bx-phone-call" aria-hidden="true"></i> {e(c["phone_display"])}</a>\n'
-                f'            </div>\n          </div>\n        </article>\n      </div>')
-        groups.append(f'    <h3 class="service-group-title">{gname} in {city}</h3>\n    <div class="row justify-content-center service-row">\n'
-                      + "\n".join(cards) + "\n    </div>")
-    service_groups = "\n".join(groups)
+    def fmt(self, text, escape=True):
+        out = text.format(c=self.c["city"], pl=self.c["places"])
+        return e(out) if escape else out
 
-    # ---- accordion ----
-    why = [
-        ("img/maintenance.png", "Site Measurement &amp; Planning",
-         "Tell us which area you want to secure and how it will be used. We review the opening and its measurements with you to suggest a suitable grill or net option."),
-        ("img/medal.png", "Materials Matched to the Job",
-         "Balcony grills, bird nets and sports enclosures each need different materials and fittings. We explain the options for your site so you can choose with confidence."),
-        ("img/value.png", f"Local Service in {places}",
-         f"We serve homes, apartments, businesses and sports facilities in {places}. Call or message us to discuss your requirement."),
-    ]
-    acc = []
-    for i, (p, t, d) in enumerate(why):
-        on = i == 0
-        acc.append(
-            '            <div class="accordion-item">\n'
-            f'              <div class="accordion-title{" active" if on else ""}" role="button" tabindex="0" aria-expanded="{"true" if on else "false"}">\n'
-            f'                <i>{img(p, "", extra=' style="height:50px;width:auto;"')}</i>\n                <h3>{t}</h3>\n              </div>\n'
-            f'              <div class="accordion-content{" show" if on else ""}">\n                <p>{d}</p>\n'
-            f'                <a class="offer-btn" href="{tel_href}">Call {e(c["phone_display"])}</a>\n              </div>\n            </div>')
-    accordion = "\n".join(acc)
+    def href(self, slug):
+        return self.files[slug]
 
-    # ---- gallery ----
-    gallery_items = [
-        ("img/blog/gall2-invisible-grills.webp", f"Invisible grills fitted on a balcony, an example of our work offered in {c['city']}"),
-        ("img/blog/gall1-balcony-safety-nets.webp", f"Balcony safety net installation example for {c['city']} apartments"),
-        ("img/blog/gall3-open-area-safety-nets.webp", f"Open area safety net installation example for {c['city']} buildings"),
-    ]
-    gal = []
-    for p, alt in gallery_items:
-        gal.append(
-            '      <div class="col-lg-4 col-md-6">\n        <figure class="gallery-item">\n'
-            f'          <a href="{p}" data-lightbox data-alt="{e(alt)}" aria-label="View larger: {e(alt)}">{img(p, alt)}</a>\n'
-            f'          <a class="gallery-item__call" href="{tel_href}" aria-label="Call {n}"><i class="flaticon-phone-call" aria-hidden="true"></i></a>\n'
-            '        </figure>\n      </div>')
-    gallery = "\n".join(gal)
+    def abs_url(self, filename):
+        return f"{self.c['domain']}/{filename}" if self.c["domain"] else ""
 
-    # ---- footer ----
-    contact = [f'            <li><i class="flaticon-phone-call" aria-hidden="true"></i><span>Phone:</span> <a href="{tel_href}">{e(c["phone_display"])}</a></li>']
-    if c["email"]:
-        contact.append(f'            <li><i class="flaticon-mail" aria-hidden="true"></i><span>Email:</span> <a href="mailto:{e(c["email"])}">{e(c["email"])}</a></li>')
-    addr_parts = [x for x in [c["street"], c["city"], c["state"] if not is_ph(c["state"]) else "", c["postal"]] if x]
-    contact.append('            <li><i class="flaticon-placeholder" aria-hidden="true"></i><span>Location:</span> '
-                   f'<address>{e(", ".join(addr_parts))}.<br>Serving {places}.</address></li>')
-    maps_link = f"https://www.google.com/maps?q={c['lat']},{c['lng']}" if c["lat"] is not None else ""
-    if maps_link:
-        contact.append(f'            <li><i class="bx bx-map" aria-hidden="true"></i><a href="{maps_link}" target="_blank" rel="noopener">Get directions on Google Maps</a></li>')
+    # ---- head ----
+    def head_meta(self, title, desc, filename, schemas):
+        c = self.c
+        canonical = (self.url if filename == "index.html" else self.abs_url(filename))
+        m = ['<meta name="robots" content="index, follow, max-image-preview:large">',
+             f'<title>{e(title, quote=False)}</title>',
+             f'<meta name="description" content="{e(desc)}">',
+             f'<meta name="author" content="{self.n}">']
+        if c["geo_region"]:
+            m.append(f'<meta name="geo.region" content="{e(c["geo_region"])}">')
+        if not is_ph(c["city"]):
+            place = c["city"] + (", " + c["state"] if not is_ph(c["state"]) else "")
+            m.append(f'<meta name="geo.placename" content="{e(place)}">')
+        if c["lat"] is not None:
+            m.append(f'<meta name="geo.position" content="{c["lat"]};{c["lng"]}">')
+            m.append(f'<meta name="ICBM" content="{c["lat"]}, {c["lng"]}">')
+        if c["primary"]:
+            m.append(f'<meta name="theme-color" content="{c["primary"]}">')
+        if c["favicon"]:
+            m.append(f'<link rel="icon" href="{e(c["favicon"])}">')
+            m.append(f'<link rel="apple-touch-icon" href="{e(c["favicon"])}">')
+        if canonical:
+            m.append(f'<link rel="canonical" href="{e(canonical)}">')
+        m += ['<meta property="og:type" content="website">', f'<meta property="og:title" content="{e(title)}">',
+              f'<meta property="og:description" content="{e(desc)}">', f'<meta property="og:site_name" content="{self.n}">',
+              '<meta property="og:locale" content="en_IN">']
+        if canonical:
+            m.append(f'<meta property="og:url" content="{e(canonical)}">')
+        if self.og_img:
+            m.append(f'<meta property="og:image" content="{e(self.og_img)}">')
+        m += ['<meta name="twitter:card" content="summary_large_image">', f'<meta name="twitter:title" content="{e(title)}">',
+              f'<meta name="twitter:description" content="{e(desc)}">']
+        if self.og_img:
+            m.append(f'<meta name="twitter:image" content="{e(self.og_img)}">')
+        for sch in schemas:
+            m.append('<script type="application/ld+json">\n' + json.dumps(sch, indent=2, ensure_ascii=False).replace("</", "<\\/") + "\n</script>")
+        return "\n".join(m)
 
-    share = [f'            <a class="round-btn round-btn--call" href="{tel_href}" aria-label="Call {n}"><i class="bx bx-phone-call" aria-hidden="true"></i></a>',
-             f'            <a class="round-btn round-btn--wa" href="{wa_general}" target="_blank" rel="noopener" aria-label="WhatsApp {n}"><i class="bx bxl-whatsapp" aria-hidden="true"></i></a>']
-    if c["email"]:
-        share.append(f'            <a class="round-btn round-btn--mail" href="mailto:{e(c["email"])}" aria-label="Email {n}"><i class="bx bx-envelope" aria-hidden="true"></i></a>')
-    icons = {"facebook": "bxl-facebook", "instagram": "bxl-instagram", "youtube": "bxl-youtube"}
-    for key, link in c["social"].items():
-        share.append(f'            <a class="round-btn round-btn--social" href="{e(link)}" target="_blank" rel="noopener" aria-label="{e(key.title())}"><i class="bx {icons.get(key, "bx-link-external")}" aria-hidden="true"></i></a>')
+    def business_schema(self, full=False):
+        c = self.c
+        s = {"@context": "https://schema.org", "@type": "HomeAndConstructionBusiness", "name": c["name"]}
+        if self.url:
+            s["url"] = self.url
+            s["@id"] = self.url + "#business"
+        if self.og_img:
+            s["image"] = self.og_img
+        if c["tel"]:
+            s["telephone"] = c["tel"]
+        if c["email"]:
+            s["email"] = c["email"]
+        addr = {"@type": "PostalAddress", "addressCountry": "IN"}
+        if not is_ph(c["city"]):
+            addr["addressLocality"] = c["city"]
+        if c["state"] and not is_ph(c["state"]):
+            addr["addressRegion"] = c["state"]
+        if c["street"]:
+            addr["streetAddress"] = c["street"]
+        if c["postal"]:
+            addr["postalCode"] = c["postal"]
+        s["address"] = addr
+        if c["lat"] is not None:
+            s["geo"] = {"@type": "GeoCoordinates", "latitude": c["lat"], "longitude": c["lng"]}
+        served = ([c["city"]] if not is_ph(c["city"]) else []) + c["locations"]
+        if served:
+            s["areaServed"] = [{"@type": "City", "name": x} for x in served]
+        if full:
+            s["hasOfferCatalog"] = {"@type": "OfferCatalog", "name": "Invisible grills, safety nets and related services",
+                                    "itemListElement": [{"@type": "Offer", "itemOffered": {"@type": "Service", "name": p["label"]}} for p in PD.PAGES]}
+        if c["social"]:
+            s["sameAs"] = list(c["social"].values())
+        return s
 
-    def links(group_ids):
+    def breadcrumb_schema(self, crumbs):
+        if not self.c["domain"]:
+            return []
+        items = [{"@type": "ListItem", "position": i + 1, "name": name, "item": url} for i, (name, url) in enumerate(crumbs)]
+        return [{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": items}]
+
+    def faq_schema(self, faqs):
+        return {"@context": "https://schema.org", "@type": "FAQPage",
+                "mainEntity": [{"@type": "Question", "name": self.fmt(q, False),
+                                "acceptedAnswer": {"@type": "Answer", "text": self.fmt(a, False)}} for q, a in faqs]}
+
+    # ---- shared fragments ----
+    def shared(self):
+        c, n = self.c, self.n
+        if c["logo"]:
+            logo_header = img(c["logo"], f"{c['name']} logo", lazy=False)
+            logo_footer = img(c["logo"], f"{c['name']} logo", extra=' style="border-radius:10px;"')
+        else:
+            logo_header = logo_footer = f'<span class="text-logo">{n}<small>Invisible Grills &amp; Safety Nets</small></span>'
+
+        nav = ['<li class="nav-item"><a href="index.html" class="nav-link">Home <i class="bx bx-caret-down" aria-hidden="true"></i></a>'
+               f'<ul class="dropdown-menu"><li><a href="{self.href("about")}">About Us</a></li><li><a href="{self.href("gallery")}">Gallery</a></li>'
+               f'<li><a href="{self.href("faq")}">FAQ\'s</a></li><li><a href="index.html#why-us">Why Choose Us</a></li></ul></li>']
+        for gid in NAV_GROUP_ORDER:
+            lis = "".join(f'<li><a href="{self.href(p["slug"])}">{e(p["label"])}</a></li>' for p in PD.PAGES if p["group"] == gid)
+            nav.append(f'<li class="nav-item"><a href="index.html#group-{gid}" class="nav-link">{e(PD.GROUP_NAMES[gid])} '
+                       f'<i class="bx bx-caret-down" aria-hidden="true"></i></a><ul class="dropdown-menu">{lis}</ul></li>')
+        nav.append(f'<li class="nav-item"><a href="{self.href("contact")}" class="nav-link">Contact</a></li>')
+        nav_html = "\n".join("            " + x for x in nav)
+
+        contact = [f'            <li><i class="flaticon-phone-call" aria-hidden="true"></i><span>Phone:</span> <a href="{self.tel_href}">{e(c["phone_display"])}</a></li>']
+        if c["email"]:
+            contact.append(f'            <li><i class="flaticon-mail" aria-hidden="true"></i><span>Email:</span> <a href="mailto:{e(c["email"])}">{e(c["email"])}</a></li>')
+        addr_parts = [x for x in [c["street"], c["city"], c["state"] if not is_ph(c["state"]) else "", c["postal"]] if x]
+        contact.append('            <li><i class="flaticon-placeholder" aria-hidden="true"></i><span>Location:</span> '
+                       f'<address>{e(", ".join(addr_parts))}.<br>Serving {self.places}.</address></li>')
+        if c["lat"] is not None:
+            contact.append(f'            <li><i class="bx bx-map" aria-hidden="true"></i><a href="{self.maps_link()}" target="_blank" rel="noopener">Get directions on Google Maps</a></li>')
+
+        share = [f'            <a class="round-btn round-btn--call" href="{self.tel_href}" aria-label="Call {n}"><i class="bx bx-phone-call" aria-hidden="true"></i></a>',
+                 f'            <a class="round-btn round-btn--wa" href="{self.wa_general}" target="_blank" rel="noopener" aria-label="WhatsApp {n}"><i class="bx bxl-whatsapp" aria-hidden="true"></i></a>']
+        if c["email"]:
+            share.append(f'            <a class="round-btn round-btn--mail" href="mailto:{e(c["email"])}" aria-label="Email {n}"><i class="bx bx-envelope" aria-hidden="true"></i></a>')
+        icons = {"facebook": "bxl-facebook", "instagram": "bxl-instagram", "youtube": "bxl-youtube"}
+        for key, link in c["social"].items():
+            share.append(f'            <a class="round-btn round-btn--social" href="{e(link)}" target="_blank" rel="noopener" aria-label="{e(key.title())}"><i class="bx {icons.get(key, "bx-link-external")}" aria-hidden="true"></i></a>')
+
+        def links(gids):
+            out = []
+            for gid in gids:
+                lis = "\n".join(f'              <li><a href="{self.href(p["slug"])}">{e(p["label"])}</a></li>' for p in PD.PAGES if p["group"] == gid)
+                out.append(f'          <h3>{e(PD.GROUP_NAMES[gid])}</h3>\n          <ul class="quick-links">\n{lis}\n          </ul>')
+            return "\n".join(out)
+
+        company = ('          <h3>Company</h3>\n          <ul class="quick-links">\n'
+                   + "\n".join(f'              <li><a href="{self.href(k)}">{t}</a></li>' for k, t in
+                               [("about", "About Us"), ("gallery", "Gallery"), ("faq", "FAQ's"), ("contact", "Contact Us")]) + "\n          </ul>")
+        cols = []
+        for body in (links(["ig", "bn"]), links(["sn"]), links(["sp", "ch"]) + "\n" + company):
+            cols.append('      <div class="col-lg-3 col-sm-6">\n        <div class="single-footer-widget">\n' + body + "\n        </div>\n      </div>")
+        return {
+            "NAME": n, "CITY": self.city, "STATE": self.state, "PLACES": self.places, "PHONE": e(c["phone_display"]),
+            "TEL_HREF": self.tel_href, "WA_GENERAL": self.wa_general, "LOGO_HEADER": logo_header, "LOGO_FOOTER": logo_footer,
+            "NAV": nav_html, "FOOTER_CONTACT": "\n".join(contact), "FOOTER_SHARE": "\n".join(share),
+            "FOOTER_COLUMNS": "\n".join(cols), "YEAR": str(datetime.date.today().year),
+        }
+
+    def maps_link(self):
+        return f"https://www.google.com/maps?q={self.c['lat']},{self.c['lng']}"
+
+    def ticker(self):
+        names = [p["label"] for p in PD.PAGES]
+        return e(", ".join(names)) + e(f" | Installation services in {self.c['places']}.")
+
+    def render(self, main_html, head_meta, extra=None):
+        ctx = dict(self.shared())
+        ctx["HEAD_META"] = head_meta
+        ctx["TICKER"] = self.ticker()
+        ctx.update(extra or {})
+        page = self.template.replace("{{MAIN}}", main_html)
+        return re.sub(r"\{\{([A-Z_]+)\}\}", lambda mo: ctx[mo.group(1)], page)
+
+    # ---------------------------------------------------------------- pages
+    def page_hero(self, h1, crumbs, sub=""):
+        bc = []
+        for i, (label, href) in enumerate(crumbs):
+            bc.append(e(label) if href is None else f'<a href="{href}">{e(label)}</a>')
+        bc_html = ' <span aria-hidden="true">&rsaquo;</span> '.join(bc)
+        sub_html = f'\n    <p class="page-hero__sub">{e(sub)}</p>' if sub else ""
+        return (f'<section class="page-hero">\n  <div class="container">\n    <nav class="breadcrumb-nav" aria-label="Breadcrumb">{bc_html}</nav>\n'
+                f'    <h1>{h1}</h1>{sub_html}\n  </div>\n</section>')
+
+    def cta_band(self, text=None):
+        text = text or f"Ready to discuss your requirement in {self.c['city']}?"
+        return (f'<section class="cta-band">\n  <div class="container">\n    <h2>{e(text)}</h2>\n    <div class="cta-band__btns">\n'
+                f'      <a href="{self.tel_href}" class="btn-call"><i class="bx bx-phone-call" aria-hidden="true"></i> {e(self.c["phone_display"])}</a>\n'
+                f'      <a href="{self.wa_general}" target="_blank" rel="noopener" class="btn-wa"><i class="bx bxl-whatsapp" aria-hidden="true"></i> WhatsApp us</a>\n'
+                '    </div>\n  </div>\n</section>')
+
+    def faq_html(self, faqs):
         out = []
-        for gid in group_ids:
-            gname = dict(GROUPS)[gid]
-            lis = "\n".join(f'              <li><a href="{anchor(s["id"])}">{s["title"]}</a></li>' for s in SERVICES if s["group"] == gid)
-            out.append(f'          <h3>{gname}</h3>\n          <ul class="quick-links">\n{lis}\n          </ul>')
+        for q, a in faqs:
+            out.append(f'<details class="qa-item"><summary>{self.fmt(q)}</summary><p>{self.fmt(a)}</p></details>')
         return "\n".join(out)
 
-    cols = []
-    for ids in (["ig", "bn"], ["sn"], ["sp", "ch"]):
-        cols.append('      <div class="col-lg-3 col-sm-6">\n        <div class="single-footer-widget">\n' + links(ids) + "\n        </div>\n      </div>")
+    def service_page(self, p):
+        c = self.c
+        label, city, places = e(p["label"]), self.city, self.places
+        filename = self.href(p["slug"])
+        group = PD.GROUP_NAMES[p["group"]]
+        title = f"{p['label']} in {c['city']} | {c['name']}"
+        cands = [self.fmt(first_sentence(t), False) for t in p["intro"]] + [self.fmt(u, False) for u in p["uses"]]
+        lead = next((x for x in cands if len(x) <= 105), f"Details, sample photos and advice for homes and businesses in {c['places']}.")
+        call = f" Call {c['phone_display']}." if c["tel"] else ""
+        desc = f"{p['label']} in {c['city']}. {lead}{call}"
+        if len(desc) > 160:
+            desc = clamp(desc[: -len(call)] if call else desc)
+        alt = f"{p['label']} in {c['city']}"
+        related = [x for x in PD.PAGES if x["group"] == p["group"] and x["slug"] != p["slug"]]
+        rel_html = "\n".join(f'<li><a href="{self.href(x["slug"])}">{e(x["label"])}</a></li>' for x in related)
+        steps = "\n".join(f'<li><strong>{e(t)}</strong><span>{e(d)}</span></li>' for t, d in PD.STEPS)
+        wa_link = self.wa_service(p["label"])
+        email_btn = (f'<a href="mailto:{e(c["email"])}" class="btn-mail"><i class="bx bx-envelope" aria-hidden="true"></i> Email us</a>' if c["email"] else "")
+        main = f'''{self.page_hero(f"{label} in {city}", [("Home", "index.html"), (group, f"index.html#group-{p['group']}"), (p["label"], None)], first_sentence(self.fmt(p["intro"][0], False)))}
+<section class="page-content">
+  <div class="container">
+    <div class="row">
+      <div class="col-lg-8">
+        <figure class="page-figure">{img(p["img"], alt, lazy=False)}</figure>
+        <h2>{label} service across {places}</h2>
+        <p>{self.fmt(p["intro"][0])}</p>
+        <p>{self.fmt(p["intro"][1])}</p>
+        <h2>Common uses</h2>
+        <ul class="check-list">
+{chr(10).join("          <li>" + self.fmt(u) + "</li>" for u in p["uses"])}
+        </ul>
+        <h2>What to consider before you order</h2>
+        <ul class="check-list">
+{chr(10).join("          <li>" + self.fmt(u) + "</li>" for u in p["consider"])}
+        </ul>
+        <h2>How we work</h2>
+        <ol class="step-list">
+{steps}
+        </ol>
+        <h2>Frequently asked questions</h2>
+{self.faq_html(p["faqs"])}
+      </div>
+      <aside class="col-lg-4">
+        <div class="side-card side-card--cta">
+          <h2 class="side-title">Enquire about {label}</h2>
+          <p>Call or message {self.n} for details, sample photos and to discuss your site in {city}.</p>
+          <a href="{self.tel_href}" class="btn-call"><i class="bx bx-phone-call" aria-hidden="true"></i> {e(c["phone_display"])}</a>
+          <a href="{wa_link}" target="_blank" rel="noopener" class="btn-wa"><i class="bx bxl-whatsapp" aria-hidden="true"></i> WhatsApp enquiry</a>
+          {email_btn}
+        </div>
+        <div class="side-card">
+          <h2 class="side-title">More {e(group)}</h2>
+          <ul class="side-list">
+{rel_html}
+          </ul>
+        </div>
+        <div class="side-card">
+          <h2 class="side-title">Areas we serve</h2>
+          <p>{self.n} serves {places}.</p>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>
+{self.cta_band()}'''
+        crumbs = [("Home", self.url), (group, f"{self.url}#group-{p['group']}"), (p["label"], self.abs_url(filename))]
+        service = {"@context": "https://schema.org", "@type": "Service", "name": f"{p['label']} in {c['city']}", "serviceType": p["label"],
+                   "description": desc, "provider": {"@type": "HomeAndConstructionBusiness", "name": c["name"]}}
+        if c["tel"]:
+            service["provider"]["telephone"] = c["tel"]
+        if self.url:
+            service["provider"]["@id"] = self.url + "#business"
+            service["url"] = self.abs_url(filename)
+        served = ([c["city"]] if not is_ph(c["city"]) else []) + c["locations"]
+        if served:
+            service["areaServed"] = [{"@type": "City", "name": x} for x in served]
+        schemas = [service, self.faq_schema(p["faqs"])] + self.breadcrumb_schema(crumbs)
+        return filename, self.render(main, self.head_meta(title, desc, filename, schemas))
 
-    # ---- about / offer images ----
-    ctx = {
-        "HEAD_META": head_meta, "TICKER": ticker, "NAME": n, "CITY": city, "STATE": state, "PLACES": places,
-        "PHONE": e(c["phone_display"]), "TEL_HREF": tel_href, "WA_GENERAL": wa_general,
-        "LOGO_HEADER": logo_header, "LOGO_FOOTER": logo_footer, "NAV": nav_html, "HERO_SLIDES": hero_html,
-        "QUICK_GRID": quick_html, "SERVICE_GROUPS": service_groups, "ACCORDION": accordion, "GALLERY": gallery,
-        "FOOTER_CONTACT": "\n".join(contact), "FOOTER_SHARE": "\n".join(share), "FOOTER_COLUMNS": "\n".join(cols),
-        "YEAR": str(datetime.date.today().year),
-        "IMG_ABOUT_MAIN": img("img/about/about-us.png", f"Invisible grills, balcony nets and sports nets installed for customers in {c['city']}"),
-        "IMG_ABOUT_STRIP": img("assets/images/about/about-2.jpg", "", extra=' aria-hidden="true"'),
-        "IMG_OFFER": img("img/about/footer.webp", f"Pigeon nets, balcony safety nets and invisible grills offered in {c['city']}"),
-    }
-    with open(os.path.join(ROOT, "src", "index.template.html"), encoding="utf-8") as fh:
-        page = fh.read()
-    page = re.sub(r"\{\{([A-Z_]+)\}\}", lambda mo: ctx[mo.group(1)], page)
+    def about_page(self):
+        c, city, places = self.c, self.city, self.places
+        cats = []
+        for gid in NAV_GROUP_ORDER:
+            first = [p for p in PD.PAGES if p["group"] == gid]
+            names = ", ".join(e(p["label"]) for p in first[:4]) + (" and more" if len(first) > 4 else "")
+            cats.append(f'<div class="col-md-6"><div class="side-card"><h3 class="side-title"><a href="{self.href(first[0]["slug"])}">{e(PD.GROUP_NAMES[gid])}</a></h3><p>{names}.</p></div></div>')
+        steps = "\n".join(f'<li><strong>{e(t)}</strong><span>{e(d)}</span></li>' for t, d in PD.STEPS)
+        main = f'''{self.page_hero(f"About {self.n}", [("Home", "index.html"), ("About Us", None)], f"Invisible grills, safety nets, bird nets, sports nets and cloth hangers in {c['city']}.")}
+<section class="page-content">
+  <div class="container">
+    <div class="row align-items-center">
+      <div class="col-lg-6"><figure class="page-figure">{img("img/about/about-us.png", f"Invisible grills, safety nets and sports nets offered by {c['name']} in {c['city']}", lazy=False)}</figure></div>
+      <div class="col-lg-6">
+        <h2>Who we are</h2>
+        <p>{self.n} supplies and installs invisible grills, safety nets, bird-control nets, sports netting and cloth hangers for homes, apartment communities, schools, sports facilities and businesses in {places}.</p>
+        <p>Every opening and every ground is different, so we plan each job around the space and how it will be used instead of offering a fixed package.</p>
+      </div>
+    </div>
+    <h2 class="mt-40">What we do</h2>
+    <div class="row">{"".join(cats)}</div>
+    <h2>How we work</h2>
+    <ol class="step-list">
+{steps}
+    </ol>
+    <h2>Where we work</h2>
+    <p>We serve {places}. If you are nearby and your location is not listed, call or message us and we will confirm.</p>
+  </div>
+</section>
+{self.cta_band()}'''
+        title = f"About {c['name']} | Invisible Grills & Safety Nets in {c['city']}"
+        desc = clamp(f"About {c['name']}: invisible grills, safety nets, pigeon nets, sports nets and cloth hangers in {c['places']}.")
+        schemas = [self.business_schema()] + self.breadcrumb_schema([("Home", self.url), ("About Us", self.abs_url("about.html"))])
+        return "about.html", self.render(main, self.head_meta(title, desc, "about.html", schemas))
 
-    # ---- brand.css ----
+    def gallery_page(self):
+        c, city = self.c, self.city
+        items, seen = [], set()
+        for s in SERVICES:
+            if s["img"] in seen:
+                continue
+            seen.add(s["img"])
+            items.append((s["img"], html.unescape(s["title"])))
+        for p in ["img/blog/gall2-invisible-grills.webp", "img/blog/gall1-balcony-safety-nets.webp", "img/blog/gall3-open-area-safety-nets.webp"]:
+            if p not in seen:
+                items.append((p, "Invisible grills and safety nets"))
+        cells = []
+        for path, label in items:
+            alt = f"{label} in {c['city']}"
+            cells.append(f'      <div class="col-lg-4 col-md-6"><figure class="gallery-item">'
+                         f'<a href="{path}" data-lightbox data-alt="{e(alt)}" aria-label="View larger: {e(alt)}">{img(path, alt)}</a>'
+                         f'<figcaption>{e(label)}</figcaption></figure></div>')
+        main = f'''{self.page_hero(f"Invisible Grills &amp; Safety Nets Gallery in {city}", [("Home", "index.html"), ("Gallery", None)], f"Examples of the grills, nets, sports netting and hangers we offer in {c['city']}.")}
+<section class="page-content">
+  <div class="container">
+    <p class="text-center">Tap any photo to view it larger. To see more samples for your requirement, message us on WhatsApp.</p>
+    <div class="row">
+{chr(10).join(cells)}
+    </div>
+  </div>
+</section>
+{self.cta_band("Want to see samples for your balcony, window or ground?")}'''
+        title = f"Gallery | Invisible Grills & Safety Nets in {c['city']} | {c['name']}"
+        desc = clamp(f"Photo gallery of invisible grills, balcony safety nets, pigeon nets, sports nets and cloth hangers offered by {c['name']} in {c['city']}.")
+        schemas = self.breadcrumb_schema([("Home", self.url), ("Gallery", self.abs_url("gallery.html"))])
+        return "gallery.html", self.render(main, self.head_meta(title, desc, "gallery.html", schemas))
+
+    def faq_page(self):
+        c, city = self.c, self.city
+        main = f'''{self.page_hero(f"Frequently Asked Questions - {city}", [("Home", "index.html"), ("FAQ's", None)], f"Answers about invisible grills, safety nets, bird nets and sports nets in {c['city']}.")}
+<section class="page-content">
+  <div class="container">
+    <div class="row justify-content-center"><div class="col-lg-9">
+{self.faq_html(PD.GENERAL_FAQS)}
+    </div></div>
+  </div>
+</section>
+{self.cta_band("Still have a question?")}'''
+        title = f"FAQs | Invisible Grills & Safety Nets in {c['city']} | {c['name']}"
+        desc = clamp(f"Common questions about invisible grills, safety nets, pigeon nets and sports nets in {c['places']}, answered by {c['name']}.")
+        schemas = [self.faq_schema(PD.GENERAL_FAQS)] + self.breadcrumb_schema([("Home", self.url), ("FAQ's", self.abs_url("faq.html"))])
+        return "faq.html", self.render(main, self.head_meta(title, desc, "faq.html", schemas))
+
+    def contact_page(self):
+        c, city, places = self.c, self.city, self.places
+        cards = [f'<li><i class="bx bx-phone-call" aria-hidden="true"></i><div><strong>Call</strong><a href="{self.tel_href}">{e(c["phone_display"])}</a></div></li>',
+                 f'<li><i class="bx bxl-whatsapp" aria-hidden="true"></i><div><strong>WhatsApp</strong><a href="{self.wa_general}" target="_blank" rel="noopener">Send a message</a></div></li>']
+        if c["email"]:
+            cards.append(f'<li><i class="bx bx-envelope" aria-hidden="true"></i><div><strong>Email</strong><a href="mailto:{e(c["email"])}">{e(c["email"])}</a></div></li>')
+        addr_parts = [x for x in [c["street"], c["city"], c["state"] if not is_ph(c["state"]) else "", c["postal"]] if x]
+        cards.append(f'<li><i class="bx bx-map-pin" aria-hidden="true"></i><div><strong>Address</strong><address>{e(", ".join(addr_parts))}</address></div></li>')
+        if c["lat"] is not None:
+            cards.append(f'<li><i class="bx bx-map" aria-hidden="true"></i><div><strong>Directions</strong><a href="{self.maps_link()}" target="_blank" rel="noopener">Open in Google Maps</a></div></li>')
+        options = "".join(f'<option value="{e(p["label"])}">{e(p["label"])}</option>' for p in PD.PAGES)
+        main = f'''{self.page_hero(f"Contact {self.n} in {city}", [("Home", "index.html"), ("Contact", None)], f"Call or message us about invisible grills, safety nets, bird nets, sports nets or cloth hangers.")}
+<section class="page-content">
+  <div class="container">
+    <div class="row">
+      <div class="col-lg-5">
+        <h2>Get in touch</h2>
+        <ul class="contact-list">
+{chr(10).join("          " + x for x in cards)}
+        </ul>
+        <p>We serve {places}.</p>
+      </div>
+      <div class="col-lg-7">
+        <h2>Send an enquiry on WhatsApp</h2>
+        <p>Fill in the details below and your message opens in WhatsApp, ready to send.</p>
+        <form class="wa-form" data-wa="{e(c["wa"])}" data-business="{e(c["name"])}" data-city="{e(c["city"])}">
+          <label for="wa-name">Your name</label>
+          <input id="wa-name" name="name" type="text" autocomplete="name" required>
+          <label for="wa-service">Service</label>
+          <select id="wa-service" name="service">{options}</select>
+          <label for="wa-area">Your area / locality</label>
+          <input id="wa-area" name="area" type="text" autocomplete="address-level2">
+          <label for="wa-msg">Message</label>
+          <textarea id="wa-msg" name="message" rows="4" placeholder="Opening size, floor, any children or pets, and anything else we should know"></textarea>
+          <button type="submit" class="btn-wa"><i class="bx bxl-whatsapp" aria-hidden="true"></i> Send on WhatsApp</button>
+          <p class="wa-form__note" role="status" hidden></p>
+        </form>
+      </div>
+    </div>
+  </div>
+</section>'''
+        title = f"Contact {c['name']} | Invisible Grills & Safety Nets in {c['city']}"
+        desc = clamp(f"Contact {c['name']} in {c['city']} for invisible grills, safety nets, pigeon nets, sports nets and cloth hangers." + (f" Call {c['phone_display']}." if c["tel"] else ""))
+        schemas = [self.business_schema()] + self.breadcrumb_schema([("Home", self.url), ("Contact", self.abs_url("contact.html"))])
+        return "contact.html", self.render(main, self.head_meta(title, desc, "contact.html", schemas))
+
+    def home_page(self):
+        c, city, places, n = self.c, self.city, self.places, self.n
+        fmt_html = lambda s: s.format(c=city, pl=places)  # pre-escaped service copy
+
+        slides = []
+        for i, (t, klass, sid) in enumerate(HERO):
+            tag = "h1" if i == 0 else "h2"
+            slides.append(
+                f'    <div class="main-slides-item {klass}">\n      <div class="container">\n        <div class="main-slides-content">\n'
+                f'          <{tag} class="slide-title">{fmt_html(t)}</{tag}>\n          <div class="slides-btn">\n'
+                f'            <a href="{self.tel_href}" class="btn-call"><i class="bx bx-phone-call" aria-hidden="true"></i> Contact Us</a>\n'
+                f'          </div>\n        </div>\n      </div>\n    </div>')
+
+        quick = []
+        for label, path, sid in QUICK:
+            page = CARD_PAGE[sid]
+            href = self.href(page["slug"])
+            quick.append(
+                '    <div class="rg-card-box">\n      <div class="rg-card-img">\n'
+                f'        <a class="rg-card-link" href="{href}">{img(path, html.unescape(label) + " in " + c["city"])}</a>\n'
+                f'        <div class="rg-wa-icon"><a href="{self.tel_href}" aria-label="Call about {e(html.unescape(label))}"><i class="flaticon-phone-call" aria-hidden="true"></i></a></div>\n'
+                f'      </div>\n      <div class="rg-card-body"><a class="rg-card-link" href="{href}"><h3>{label}</h3></a></div>\n    </div>')
+
+        groups = []
+        for gid, gname in GROUPS:
+            cards = []
+            for s in [x for x in SERVICES if x["group"] == gid]:
+                alt = f"{html.unescape(s['title'])} in {c['city']}"
+                page = CARD_PAGE[s["id"]]
+                cards.append(
+                    f'      <div class="col-lg-4 col-md-6" id="svc-{s["id"]}">\n        <article class="single-blog">\n'
+                    f'          <div class="blog-image">{img(s["img"], alt)}\n'
+                    f'            <div class="tag"><a href="{self.tel_href}" aria-label="Call about {e(html.unescape(s["title"]))}"><i class="flaticon-phone-call" aria-hidden="true"></i></a></div>\n          </div>\n'
+                    f'          <div class="blog-content">\n            <h4><a href="{self.href(page["slug"])}">{s["title"]}</a></h4>\n            <p>{fmt_html(s["desc"])}</p>\n'
+                    f'            <div class="blog-btn">\n'
+                    f'              <a href="{self.href(page["slug"])}" class="btn-more">Read more</a>\n'
+                    f'              <a href="{self.wa_service(s["title"])}" target="_blank" rel="noopener" class="btn-wa"><i class="bx bxl-whatsapp" aria-hidden="true"></i> Enquire</a>\n'
+                    f'              <a href="{self.tel_href}" class="btn-call"><i class="bx bx-phone-call" aria-hidden="true"></i> {e(c["phone_display"])}</a>\n'
+                    f'            </div>\n          </div>\n        </article>\n      </div>')
+            groups.append(f'    <h3 class="service-group-title" id="group-{gid}">{gname} in {city}</h3>\n    <div class="row justify-content-center service-row">\n'
+                          + "\n".join(cards) + "\n    </div>")
+
+        why = [
+            ("img/maintenance.png", "Site Measurement &amp; Planning",
+             "Tell us which area you want to secure and how it will be used. We review the opening and its measurements with you to suggest a suitable grill or net option."),
+            ("img/medal.png", "Materials Matched to the Job",
+             "Balcony grills, bird nets and sports enclosures each need different materials and fittings. We explain the options for your site so you can choose with confidence."),
+            ("img/value.png", f"Local Service in {places}",
+             f"We serve homes, apartments, businesses and sports facilities in {places}. Call or message us to discuss your requirement."),
+        ]
+        acc = []
+        for i, (p, t, d) in enumerate(why):
+            on = i == 0
+            acc.append(
+                '            <div class="accordion-item">\n'
+                f'              <div class="accordion-title{" active" if on else ""}" role="button" tabindex="0" aria-expanded="{"true" if on else "false"}">\n'
+                f'                <i>{img(p, "", extra=' style="height:50px;width:auto;"')}</i>\n                <h3>{t}</h3>\n              </div>\n'
+                f'              <div class="accordion-content{" show" if on else ""}">\n                <p>{d}</p>\n'
+                f'                <a class="offer-btn" href="{self.tel_href}">Call {e(c["phone_display"])}</a>\n              </div>\n            </div>')
+
+        gallery_items = [
+            ("img/blog/gall2-invisible-grills.webp", f"Invisible grills fitted on a balcony, an example of our work offered in {c['city']}"),
+            ("img/blog/gall1-balcony-safety-nets.webp", f"Balcony safety net installation example for {c['city']} apartments"),
+            ("img/blog/gall3-open-area-safety-nets.webp", f"Open area safety net installation example for {c['city']} buildings"),
+        ]
+        gal = []
+        for p, alt in gallery_items:
+            gal.append(
+                '      <div class="col-lg-4 col-md-6">\n        <figure class="gallery-item">\n'
+                f'          <a href="{p}" data-lightbox data-alt="{e(alt)}" aria-label="View larger: {e(alt)}">{img(p, alt)}</a>\n'
+                f'          <a class="gallery-item__call" href="{self.tel_href}" aria-label="Call {n}"><i class="flaticon-phone-call" aria-hidden="true"></i></a>\n'
+                '        </figure>\n      </div>')
+
+        extra = {
+            "HERO_SLIDES": "\n".join(slides), "QUICK_GRID": "\n".join(quick), "SERVICE_GROUPS": "\n".join(groups),
+            "ACCORDION": "\n".join(acc), "GALLERY": "\n".join(gal),
+            "IMG_ABOUT_MAIN": img("img/about/about-us.png", f"Invisible grills, balcony nets and sports nets installed for customers in {c['city']}"),
+            "IMG_ABOUT_STRIP": img("assets/images/about/about-2.jpg", "", extra=' aria-hidden="true"'),
+            "IMG_OFFER": img("img/about/footer.webp", f"Pigeon nets, balcony safety nets and invisible grills offered in {c['city']}"),
+            "GALLERY_LINK": self.href("gallery"), "ABOUT_LINK": self.href("about"),
+        }
+        main = re.sub(r"\{\{([A-Z_]+)\}\}", lambda mo: extra.get(mo.group(1), "{{" + mo.group(1) + "}}"), self.home_main)
+        title = f"Invisible Grills & Safety Nets in {c['city']} | {c['name']}"
+        desc = (f"{c['name']} installs balcony invisible grills, child and pet safety nets, pigeon nets, sports nets and "
+                f"cloth hangers in {c['places']}." + (f" Call {c['phone_display']}." if c["tel"] else ""))
+        return "index.html", self.render(main, self.head_meta(title, desc, "index.html", [self.business_schema(full=True)]))
+
+    def build_all(self):
+        pages = dict([self.home_page(), self.about_page(), self.gallery_page(), self.faq_page(), self.contact_page()])
+        for p in PD.PAGES:
+            fn, content = self.service_page(p)
+            pages[fn] = content
+        return pages
+
+
+def brand_css(c):
     primary = c["primary"] or "#136917"
     secondary = c["secondary"] or "#e8aa12"
     sec_lum = luminance(secondary)
     brand_dark = secondary if (c["secondary"] and sec_lum < 0.12) else (
         f"color-mix(in srgb, {primary} 35%, #0b0b1a)" if c["primary"] else "#221d48")
     contrast = "#1a1a1a" if sec_lum > 0.45 else "#ffffff"
-    brand_css = f""":root {{
+    return f""":root {{
   --brand-primary: {primary};
   --brand-primary-light: color-mix(in srgb, var(--brand-primary) 80%, #ffffff);
   --brand-secondary: {secondary};
@@ -565,7 +837,6 @@ def build(c):
   --brand-gradient: linear-gradient(135deg, var(--brand-dark), var(--brand-primary), var(--brand-light));
 }}
 """
-    return page, brand_css
 
 
 def write(path, text):
@@ -581,56 +852,70 @@ OLD_TERMS = ["shyam", "bhubaneswar", "bhubaneshwar", "odisha", "cuttack", r"\bpu
              "sPAzXZr1AikR3QjBVP1cwW7KmoALx9B1swcsJzTkZ-s"]
 
 
-def audit(c):
+def audit(c, filenames):
     problems = []
-    with open(os.path.join(ROOT, "index.html"), encoding="utf-8") as fh:
-        page = fh.read()
+    ids_cache = {}
 
-    ids = set(re.findall(r'\bid="([^"]+)"', page))
-    refs = re.findall(r'(?:src|href)="([^"]+)"', page)
-    for r in refs:
-        if r.startswith(("http://", "https://", "tel:", "mailto:", "data:")):
-            continue
-        if r.startswith("#"):
-            if r != "#" and r[1:] not in ids:
-                problems.append(f"broken anchor: {r}")
-            continue
-        path = r.split("#")[0].split("?")[0]
-        if path and not os.path.exists(os.path.join(ROOT, path)):
-            problems.append(f"missing local file: {r}")
-    for css in ("assets/css/site.css", "assets/css/brand.css", "assets/css/style.css", "assets/css/responsive.css"):
-        txt = open(os.path.join(ROOT, css), encoding="utf-8").read()
-        txt = re.sub(r"/\*.*?\*/", "", txt, flags=re.S)
-        for u in re.findall(r"url\(['\"]?([^'\")]+)", txt):
-            if u.startswith(("http", "data:", "#")):
-                if u.startswith("http"):
-                    problems.append(f"external URL in {css}: {u[:70]}")
+    def ids_of(fn):
+        if fn not in ids_cache:
+            ids_cache[fn] = set(re.findall(r'\bid="([^"]+)"', open(os.path.join(ROOT, fn), encoding="utf-8").read()))
+        return ids_cache[fn]
+
+    for fn in filenames:
+        page = open(os.path.join(ROOT, fn), encoding="utf-8").read()
+        for r in re.findall(r'(?:src|href)="([^"]+)"', page):
+            if r.startswith(("http://", "https://", "tel:", "mailto:", "data:")):
                 continue
-            target = os.path.normpath(os.path.join(ROOT, os.path.dirname(css), u.split("?")[0].split("#")[0]))
-            if not os.path.exists(target):
+            path, _, frag = r.partition("#")
+            if path:
+                if not os.path.exists(os.path.join(ROOT, path.split("?")[0])):
+                    problems.append(f"{fn}: missing local file {r}")
+                    continue
+            target = path or fn
+            if frag and target.endswith(".html") and os.path.exists(os.path.join(ROOT, target)) and frag not in ids_of(target):
+                problems.append(f"{fn}: broken anchor {r}")
+        if c["tel"]:
+            for t in re.findall(r'href="tel:([^"]+)"', page):
+                if t != c["tel"]:
+                    problems.append(f"{fn}: unexpected tel link {t}")
+        if c["wa"]:
+            for w in re.findall(r'href="https://wa\.me/(\d+)', page):
+                if w != c["wa"]:
+                    problems.append(f"{fn}: unexpected wa.me number {w}")
+        if len(re.findall(r"<h1[ >]", page)) != 1:
+            problems.append(f"{fn}: must contain exactly one <h1>")
+        for block in re.findall(r'<script type="application/ld\+json">(.*?)</script>', page, re.S):
+            try:
+                json.loads(block)
+            except ValueError:
+                problems.append(f"{fn}: invalid JSON-LD")
+        t = re.search(r"<title>(.*?)</title>", page)
+        if not t:
+            problems.append(f"{fn}: missing <title>")
+    titles = [re.search(r"<title>(.*?)</title>", open(os.path.join(ROOT, f), encoding="utf-8").read()).group(1) for f in filenames]
+    if len(set(titles)) != len(titles):
+        problems.append("duplicate <title> values across pages")
+
+    for css in ("assets/css/site.css", "assets/css/brand.css", "assets/css/style.css", "assets/css/responsive.css"):
+        txt = re.sub(r"/\*.*?\*/", "", open(os.path.join(ROOT, css), encoding="utf-8").read(), flags=re.S)
+        for u in re.findall(r"url\(['\"]?([^'\")]+)", txt):
+            if u.startswith(("data:", "#")):
+                continue
+            if u.startswith("http"):
+                problems.append(f"external URL in {css}: {u[:70]}")
+                continue
+            if not os.path.exists(os.path.normpath(os.path.join(ROOT, os.path.dirname(css), u.split("?")[0].split("#")[0]))):
                 problems.append(f"missing asset in {css}: {u}")
-    if c["tel"]:
-        for t in re.findall(r'href="tel:([^"]+)"', page):
-            if t != c["tel"]:
-                problems.append(f"unexpected tel link: {t}")
-    if c["wa"]:
-        for w in re.findall(r'href="https://wa\.me/(\d+)', page):
-            if w != c["wa"]:
-                problems.append(f"unexpected wa.me number: {w}")
-    if len(re.findall(r"<h1[ >]", page)) != 1:
-        problems.append("page must contain exactly one <h1>")
 
     pat = re.compile("|".join(OLD_TERMS), re.I)
-    skip_dirs = {".git", "node_modules"}
-    skip_files = {"build.py", "main.js"}  # main.js = unused vendor template script, not loaded by the page
+    skip_files = {"build.py", "main.js"}  # main.js = unused vendor template script, not loaded by any page
     for dirpath, dirs, files in os.walk(ROOT):
-        dirs[:] = [d for d in dirs if d not in skip_dirs]
+        dirs[:] = [d for d in dirs if d not in {".git", "node_modules", "__pycache__"}]
         for f in files:
-            if f in skip_files or not f.endswith((".html", ".css", ".js", ".json", ".xml", ".txt")):
+            if f in skip_files or not f.endswith((".html", ".css", ".js", ".json", ".xml", ".txt", ".py")):
                 continue
             fp = os.path.join(dirpath, f)
-            txt = open(fp, encoding="utf-8", errors="ignore").read()
-            hit = pat.search(txt)
+            hit = pat.search(open(fp, encoding="utf-8", errors="ignore").read())
             if hit:
                 problems.append(f"old-client reference '{hit.group(0)}' in {os.path.relpath(fp, ROOT)}")
     for leftover in ("img/logo/shyam-logo.webp", "img/logo/favicon.png"):
@@ -641,28 +926,41 @@ def audit(c):
 
 def main():
     c, warnings = load_config()
-    page, brand_css = build(c)
-    write("index.html", page)
-    write("assets/css/brand.css", brand_css)
+    site = Site(c)
+    pages = site.build_all()
+    for fn, content in pages.items():
+        write(fn, content)
+    write("assets/css/brand.css", brand_css(c))
+
+    # remove pages generated by a previous run that no longer exist (e.g. after a city change)
+    mpath = os.path.join(ROOT, ".build-manifest.json")
+    if os.path.exists(mpath):
+        for old in json.load(open(mpath)):
+            if old not in pages and os.path.exists(os.path.join(ROOT, old)):
+                os.remove(os.path.join(ROOT, old))
+    json.dump(sorted(pages), open(mpath, "w"), indent=1)
 
     today = datetime.date.today().isoformat()
     if c["domain"]:
-        write("sitemap.xml", '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-              f'  <url>\n    <loc>{e(c["domain"])}/</loc>\n    <lastmod>{today}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>1.0</priority>\n  </url>\n</urlset>\n')
+        urls = []
+        for fn in sorted(pages, key=lambda f: (f != "index.html", f)):
+            loc = c["domain"] + "/" if fn == "index.html" else f"{c['domain']}/{fn}"
+            prio = "1.0" if fn == "index.html" else ("0.6" if fn in STATIC_PAGES.values() else "0.8")
+            urls.append(f"  <url>\n    <loc>{e(loc)}</loc>\n    <lastmod>{today}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>{prio}</priority>\n  </url>")
+        write("sitemap.xml", '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + "\n".join(urls) + "\n</urlset>\n")
         write("robots.txt", f"User-agent: *\nAllow: /\n\nSitemap: {c['domain']}/sitemap.xml\n")
     else:
         write("robots.txt", "User-agent: *\nAllow: /\n")
-        sm = os.path.join(ROOT, "sitemap.xml")
-        if os.path.exists(sm):
-            os.remove(sm)
+        if os.path.exists(os.path.join(ROOT, "sitemap.xml")):
+            os.remove(os.path.join(ROOT, "sitemap.xml"))
         warnings.append("sitemap.xml not written (needs a valid domain); robots.txt written without a Sitemap line")
 
-    print("Built index.html, assets/css/brand.css, robots.txt" + (", sitemap.xml" if c["domain"] else ""))
+    print(f"Built {len(pages)} pages, assets/css/brand.css, robots.txt" + (", sitemap.xml" if c["domain"] else ""))
     if warnings:
         print("\nStill needed from the client config:")
         for w in warnings:
             print("  -", w)
-    problems = audit(c)
+    problems = audit(c, sorted(pages))
     print("\nAudit:", "OK - no problems found" if not problems else f"{len(problems)} problem(s)")
     for p in problems:
         print("  !", p)
