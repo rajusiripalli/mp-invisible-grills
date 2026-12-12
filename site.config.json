@@ -1,0 +1,35 @@
+{
+  "_readme": "Fill in every value below, then run: python3 build.py. Values wrapped in [BRACKETS] are placeholders and are treated as 'not provided' (optional SEO fields are omitted until you fill them in).",
+
+  "business_name": "[BUSINESS NAME]",
+  "domain": "[https://your-domain.com]",
+
+  "city": "[CITY]",
+  "state": "[STATE]",
+  "geo_region": "[IN-XX]",
+  "service_locations": [],
+
+  "phone": "[+91 XXXXX XXXXX]",
+  "whatsapp": "[+91 XXXXX XXXXX]",
+  "email": "[EMAIL]",
+
+  "address_street": "[STREET ADDRESS]",
+  "postal_code": "[PIN CODE]",
+
+  "latitude": "[LATITUDE]",
+  "longitude": "[LONGITUDE]",
+
+  "brand_primary": "[#RRGGBB]",
+  "brand_secondary": "[#RRGGBB]",
+
+  "logo": "img/logo/logo.webp",
+  "favicon": "img/logo/favicon-new.png",
+  "og_image": "img/about/about-us.png",
+
+  "social": {
+    "facebook": "",
+    "instagram": "",
+    "youtube": "",
+    "justdial": ""
+  }
+}
